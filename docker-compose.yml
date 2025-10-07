@@ -1,0 +1,86 @@
+# Docker Compose para Gestión de Gastos
+version: '3.8'
+
+services:
+  # Base de datos PostgreSQL
+  database:
+    image: postgres:16-alpine
+    container_name: gestion-gastos-db
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=gastos_db
+      - POSTGRES_USER=gastos_user
+      - POSTGRES_PASSWORD=gastos_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-db:/docker-entrypoint-initdb.d
+    networks:
+      - gastos-network
+    ports:
+      - "5432:5432"  # Solo para desarrollo/debugging
+
+  # Aplicación web principal
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: gestion-gastos
+    restart: unless-stopped
+    ports:
+      - "8080:3000"  # Puerto local:puerto contenedor (cambio a 3000 para Node.js)
+    environment:
+      - NODE_ENV=production
+      - DB_HOST=database
+      - DB_PORT=5432
+      - DB_NAME=gastos_db
+      - DB_USER=gastos_user
+      - DB_PASSWORD=gastos_password
+    volumes:
+      # Opcional: montar logs para debugging
+      - ./logs:/var/log/app
+    networks:
+      - gastos-network
+    depends_on:
+      - database
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.gastos.rule=Host(`gastos.localhost`)"
+      - "traefik.http.services.gastos.loadbalancer.server.port=80"
+
+  # Opcional: Traefik como reverse proxy (para múltiples apps)
+  traefik:
+    image: traefik:v2.10
+    container_name: traefik
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "8081:8080"  # Dashboard de Traefik
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik:/etc/traefik
+    command:
+      - --api.dashboard=true
+      - --api.insecure=true
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+    networks:
+      - gastos-network
+    profiles:
+      - proxy  # Solo se ejecuta con: docker-compose --profile proxy up
+
+networks:
+  gastos-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+    driver: local
+  logs:
+    driver: local
